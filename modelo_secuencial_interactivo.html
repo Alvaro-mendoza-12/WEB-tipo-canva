@@ -1,0 +1,704 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Proceso Estratégico - Editor Interactivo</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #e2e8f0; /* Tailwind slate-200 */
+            margin: 0;
+            padding: 0;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden; /* Evitar scroll en el body, lo manejamos en el wrapper */
+        }
+
+        /* Barra de herramientas flotante tipo Canva */
+        .toolbar {
+            background: white;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            padding: 10px 20px;
+            display: flex;
+            gap: 12px;
+            align-items: center;
+            justify-content: center;
+            z-index: 50;
+            border-bottom: 1px solid #cbd5e1;
+            flex-shrink: 0;
+        }
+
+        .tool-btn {
+            padding: 8px 16px;
+            border-radius: 6px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+            border: 1px solid transparent;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .tool-btn:hover { background-color: #f1f5f9; }
+        .tool-btn.active { 
+            background-color: #eff6ff; 
+            color: #2563eb; 
+            border-color: #bfdbfe; 
+        }
+
+        /* Contenedor principal con scroll */
+        .canvas-wrapper {
+            flex-grow: 1;
+            width: 100%;
+            overflow: auto;
+            padding: 40px;
+            display: flex;
+            align-items: flex-start;
+            justify-content: center;
+        }
+
+        /* El lienzo fijo */
+        .canvas {
+            position: relative;
+            width: 1450px;
+            height: 950px;
+            background-color: #ffffff;
+            border-radius: 12px;
+            box-shadow: 0 15px 30px rgba(0,0,0,0.1);
+            flex-shrink: 0;
+            transform-origin: top center;
+        }
+
+        /* Estilos para edición de texto */
+        .editable-content[contenteditable="true"] {
+            outline: none;
+            cursor: text;
+        }
+        .editable-content[contenteditable="true"]:hover {
+            background-color: rgba(59, 130, 246, 0.05);
+            border-radius: 4px;
+        }
+        .editable-content[contenteditable="true"]:focus {
+            background-color: rgba(59, 130, 246, 0.1);
+            box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.5);
+            border-radius: 4px;
+        }
+
+        /* Estilos para el modo mover (cajas y textos) */
+        .movable {
+            position: absolute;
+            user-select: none;
+        }
+        
+        .mode-move .movable {
+            cursor: grab;
+        }
+        .mode-move .movable:active {
+            cursor: grabbing;
+        }
+
+        /* Selección visual */
+        .selected-element {
+            outline: 2px dashed #3b82f6 !important;
+            outline-offset: 4px;
+            box-shadow: 0 0 10px rgba(59, 130, 246, 0.3) !important;
+            z-index: 40;
+        }
+
+        .mode-move .movable:hover {
+            outline: 2px dashed #94a3b8;
+            outline-offset: 4px;
+            z-index: 30;
+            border-radius: 4px;
+            background-color: rgba(255, 255, 255, 0.4);
+        }
+
+        /* Permitir redimensionar cajas (expandir) */
+        .box {
+            background: white;
+            border-radius: 8px;
+            padding: 12px 16px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+            resize: both; /* La magia para expandir */
+            overflow: hidden;
+            min-width: 100px;
+            min-height: 50px;
+        }
+
+        /* Líneas SVG interactuables */
+        .line-element {
+            cursor: pointer;
+            pointer-events: stroke; /* Solo click en el trazo */
+            transition: stroke-width 0.2s;
+        }
+        .mode-move .line-element:hover {
+            stroke-width: 4px;
+            opacity: 0.7;
+        }
+        .line-selected {
+            stroke: #3b82f6 !important;
+            stroke-width: 3px !important;
+            filter: drop-shadow(0 0 4px rgba(59,130,246,0.8));
+        }
+
+        ul.custom-list {
+            list-style: none;
+            padding-left: 0;
+            margin-top: 8px;
+            width: 100%;
+        }
+        ul.custom-list li {
+            position: relative;
+            padding-left: 12px;
+            margin-bottom: 4px;
+            font-size: 13px;
+            color: #334155;
+            line-height: 1.4;
+        }
+        ul.custom-list li::before {
+            content: "•";
+            position: absolute;
+            left: 0;
+            top: 0;
+            color: currentColor;
+        }
+
+        .box-title {
+            font-size: 14px;
+            font-weight: 700;
+            text-align: center;
+            margin-bottom: 8px;
+        }
+
+        /* Cursor para modo dibujo */
+        .mode-draw { cursor: crosshair !important; }
+        .mode-draw .movable { cursor: crosshair !important; pointer-events: none; }
+        .mode-draw svg { pointer-events: auto; }
+    </style>
+</head>
+<body>
+
+<div class="toolbar text-gray-700">
+    <div class="font-bold text-lg mr-4 text-slate-800">Herramientas:</div>
+    
+    <button id="btn-text" class="tool-btn active" onclick="setMode('text')">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
+        Editar Texto
+    </button>
+    
+    <button id="btn-move" class="tool-btn" onclick="setMode('move')">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 11.5V14m0-2.5v-6a1.5 1.5 0 113 0m-3 6a1.5 1.5 0 00-3 0v2a7.5 7.5 0 0015 0v-5a1.5 1.5 0 00-3 0m-6-3V11m0-5.5v-1a1.5 1.5 0 013 0v1m0 0V11m0-5.5a1.5 1.5 0 013 0v3m0 0V11"></path></svg>
+        Mover / Redimensionar
+    </button>
+
+    <div class="w-px h-8 bg-gray-300 mx-2"></div>
+
+    <button class="tool-btn text-emerald-600 hover:bg-emerald-50" onclick="addBox()">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
+        Caja
+    </button>
+
+    <button class="tool-btn text-blue-600 hover:bg-blue-50" onclick="addText()">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7h16M12 7v14"></path></svg>
+        Texto
+    </button>
+
+    <button id="btn-draw" class="tool-btn text-purple-600 hover:bg-purple-50" onclick="setMode('draw')">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path></svg>
+        Flecha
+    </button>
+
+    <div class="w-px h-8 bg-gray-300 mx-2"></div>
+
+    <button class="tool-btn text-red-600 hover:bg-red-50" onclick="deleteSelected()" title="También puedes presionar la tecla Suprimir">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+        Borrar Selección
+    </button>
+</div>
+
+<div class="canvas-wrapper" id="canvas-wrapper">
+    <div class="canvas mode-text" id="canvas">
+
+        <svg id="svg-canvas" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none;">
+            <defs>
+                <marker id="arrow-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#2563eb" /></marker>
+                <marker id="arrow-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#9333ea" /></marker>
+                <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#16a34a" /></marker>
+                <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#dc2626" /></marker>
+                <marker id="arrow-black" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#334155" /></marker>
+            </defs>
+
+            <!-- Grupo para líneas dinámicas creadas por el usuario -->
+            <g id="dynamic-lines"></g>
+
+            <!-- Grupo de líneas originales -->
+            <g id="static-lines">
+                <!-- BRACKETS -->
+                <path class="line-element" d="M 40 130 L 40 120 L 380 120" fill="none" stroke="#2563eb" stroke-width="1.5" />
+                <path class="line-element" d="M 500 120 L 800 120 L 800 130" fill="none" stroke="#2563eb" stroke-width="1.5" />
+                <path class="line-element" d="M 960 130 L 960 120 L 1000 120" fill="none" stroke="#16a34a" stroke-width="1.5" />
+                <path class="line-element" d="M 1170 120 L 1230 120 L 1230 130" fill="none" stroke="#16a34a" stroke-width="1.5" />
+                <path class="line-element" d="M 1270 130 L 1270 120 L 1430 120 L 1430 130" fill="none" stroke="#2563eb" stroke-width="1.5" />
+
+                <!-- AZULES -->
+                <path class="line-element" d="M 130 600 L 130 485" fill="none" stroke="#2563eb" stroke-width="1.5" marker-end="url(#arrow-blue)" />
+                <path class="line-element" d="M 220 230 L 260 230 L 260 360" fill="none" stroke="#2563eb" stroke-width="1.5" />
+                <path class="line-element" d="M 220 410 L 260 410 L 260 360" fill="none" stroke="#2563eb" stroke-width="1.5" />
+                <path class="line-element" d="M 260 360 L 285 360" fill="none" stroke="#2563eb" stroke-width="1.5" marker-end="url(#arrow-blue)" />
+                <path class="line-element" d="M 270 360 L 270 230 L 285 230" fill="none" stroke="#2563eb" stroke-width="1.5" marker-end="url(#arrow-blue)" />
+                <path class="line-element" d="M 270 360 L 270 510 L 285 510" fill="none" stroke="#2563eb" stroke-width="1.5" marker-end="url(#arrow-blue)" />
+
+                <!-- MORADAS -->
+                <path class="line-element" d="M 470 230 L 495 230 L 495 405" fill="none" stroke="#9333ea" stroke-width="1.5" />
+                <path class="line-element" d="M 470 360 L 495 360 L 495 405" fill="none" stroke="#9333ea" stroke-width="1.5" />
+                <path class="line-element" d="M 470 510 L 495 510 L 495 405" fill="none" stroke="#9333ea" stroke-width="1.5" />
+                <path class="line-element" d="M 495 405 L 515 405" fill="none" stroke="#9333ea" stroke-width="1.5" marker-end="url(#arrow-purple)" />
+                <path class="line-element" d="M 680 230 L 700 230 L 700 275" fill="none" stroke="#9333ea" stroke-width="1.5" marker-end="url(#arrow-purple)" />
+                <path class="line-element" d="M 240 675 L 630 675 L 630 535" fill="none" stroke="#9333ea" stroke-width="1.5" marker-end="url(#arrow-purple)" />
+
+                <!-- VERDES -->
+                <path class="line-element" d="M 740 380 L 775 380" fill="none" stroke="#16a34a" stroke-width="1.5" marker-end="url(#arrow-green)" />
+                <path class="line-element" d="M 930 405 L 975 405" fill="none" stroke="#16a34a" stroke-width="1.5" marker-end="url(#arrow-green)" />
+                <path class="line-element" d="M 1220 405 L 1265 405" fill="none" stroke="#16a34a" stroke-width="1.5" marker-end="url(#arrow-green)" />
+
+                <!-- ROJAS (Retro) -->
+                <path class="line-element" d="M 780 430 L 745 430" fill="none" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="5,5" marker-end="url(#arrow-red)" />
+                <path class="line-element" d="M 855 330 L 855 160 L 630 160 L 630 275" fill="none" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="5,5" marker-end="url(#arrow-red)" />
+                <path class="line-element" d="M 630 160 L 130 160 L 130 175" fill="none" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="5,5" marker-end="url(#arrow-red)" />
+                <path class="line-element" d="M 1350 560 L 1350 820 L 130 820 L 130 755" fill="none" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="5,5" marker-end="url(#arrow-red)" />
+                <path class="line-element" d="M 1100 820 L 1100 715" fill="none" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="5,5" marker-end="url(#arrow-red)" />
+            </g>
+        </svg>
+
+        <div class="movable" style="left: 135px; top: 212px;"><div class="editable-content" style="font-size: 11px; color: #2563eb;">Análisis externo</div></div>
+        <div class="movable" style="left: 135px; top: 392px;"><div class="editable-content" style="font-size: 11px; color: #2563eb;">Análisis interno</div></div>
+        <div class="movable" style="left: 350px; top: 655px;"><div class="editable-content" style="font-size: 12px; color: #9333ea;">Análisis AMOFHIT</div></div>
+        <div class="movable" style="left: 745px; top: 350px; width: 80px;"><div class="editable-content" style="font-size: 11px; color: #334155; text-align: center; line-height: 1.2;">Estrategias<br>(formuladas)</div></div>
+        <div class="movable" style="left: 742px; top: 438px; width: 90px;"><div class="editable-content" style="font-size: 11px; color: #334155; text-align: center; line-height: 1.2;">Retroalimentación<br>(interna y externa)</div></div>
+
+        <div class="movable box" style="left: 350px; top: 15px; width: 750px; text-align: center; border: 2px solid #1e3a8a; border-radius: 12px; padding: 12px; resize: none;">
+            <h1 class="editable-content" style="font-size: 22px; font-weight: 700; color: #1e3a8a; margin: 0;">MODELO SECUENCIAL DEL PROCESO ESTRATÉGICO</h1>
+            <h2 class="editable-content" style="font-size: 16px; font-weight: 400; color: #1e3a8a; margin: 4px 0 0 0;">DELCOR FABRICACIONES S.A.C.</h2>
+        </div>
+
+        <div class="movable" style="left: 390px; top: 110px;"><div class="editable-content" style="font-size: 15px; font-weight: 700; color: #1e3a8a;">1. FORMULACIÓN</div></div>
+        <div class="movable" style="left: 1010px; top: 110px;"><div class="editable-content" style="font-size: 15px; font-weight: 700; color: #16a34a;">2. IMPLEMENTACIÓN</div></div>
+        
+        <div class="movable" style="left: 1270px; top: 90px; width: 160px; text-align: center;">
+            <div class="editable-content" style="font-size: 15px; font-weight: 700; color: #1e3a8a; line-height: 1.1;">3. EVALUACIÓN<br>Y CONTROL</div>
+        </div>
+
+        <div class="movable box" style="left: 40px; top: 180px; width: 180px; height: 100px; border: 1.5px solid #60a5fa;">
+            <div class="editable-content box-title" style="color: #1e3a8a;">Análisis externo</div>
+            <ul class="custom-list">
+                <li class="editable-content">Análisis PESTE</li>
+                <li class="editable-content">Competidores</li>
+            </ul>
+        </div>
+
+        <div class="movable box" style="left: 40px; top: 340px; width: 180px; height: 140px; border: 1.5px solid #60a5fa;">
+            <div class="editable-content box-title" style="color: #1e3a8a;">Análisis interno</div>
+            <ul class="custom-list">
+                <li class="editable-content">Auditoria interna (AMOFHIT)</li>
+                <li class="editable-content">Recursos y capacidades</li>
+                <li class="editable-content">Cultura y valores</li>
+            </ul>
+        </div>
+
+        <div class="movable box" style="left: 20px; top: 600px; width: 220px; height: 150px; border: 1.5px solid #60a5fa;">
+            <div class="editable-content box-title" style="color: #1e3a8a; font-size: 13px;">Situación actual de la empresa</div>
+            <ul class="custom-list">
+                <li class="editable-content">Actividad principal</li>
+                <li class="editable-content">Productos y servicios</li>
+                <li class="editable-content">Retos principales</li>
+                <li class="editable-content">Situación actual</li>
+            </ul>
+        </div>
+
+        <div class="movable box" style="left: 290px; top: 180px; width: 180px; height: 100px; border: 1.5px solid #60a5fa;">
+            <div class="editable-content box-title" style="color: #1e3a8a;">Intereses<br>organizacionales</div>
+            <ul class="custom-list">
+                <li class="editable-content">Prioridades</li>
+                <li class="editable-content">Objetivos</li>
+                <li class="editable-content">Proyectos</li>
+            </ul>
+        </div>
+
+        <div class="movable box" style="left: 290px; top: 300px; width: 180px; height: 120px; border: 1.5px solid #60a5fa;">
+            <div class="editable-content box-title" style="color: #1e3a8a;">Objetivos<br>largo plazo</div>
+            <ul class="custom-list">
+                <li class="editable-content">Metas 5 años</li>
+                <li class="editable-content">Expansión</li>
+                <li class="editable-content">Capacidad</li>
+            </ul>
+        </div>
+
+        <div class="movable box" style="left: 290px; top: 440px; width: 180px; height: 140px; border: 1.5px solid #60a5fa;">
+            <div class="editable-content box-title" style="color: #1e3a8a;">Principios<br>cardinales</div>
+            <ul class="custom-list">
+                <li class="editable-content">Fortalezas clave</li>
+                <li class="editable-content">Ventajas competitivas</li>
+                <li class="editable-content">Principios de decisión</li>
+            </ul>
+        </div>
+
+        <div class="movable box" style="left: 540px; top: 100px; width: 160px; height: 140px; border: none; background: transparent; resize: none; box-shadow: none;">
+            <div class="editable-content" style="font-size: 13px; font-weight: 700; color: #9333ea; margin-bottom: 4px;">Factores estratégicos</div>
+            <ul class="custom-list">
+                <li class="editable-content">Político</li>
+                <li class="editable-content">Económico</li>
+                <li class="editable-content">Social</li>
+                <li class="editable-content">Tecnológico</li>
+                <li class="editable-content">Ecológico</li>
+            </ul>
+        </div>
+
+        <div class="movable box" style="left: 520px; top: 280px; width: 220px; height: 250px; border: 2px solid #a855f7; background-color: #faf5ff;">
+            <div class="editable-content box-title" style="color: #7e22ce; font-size: 15px; margin-top: 20px; margin-bottom: 20px;">PROCESO<br>ESTRATÉGICO</div>
+            <ul class="custom-list">
+                <li class="editable-content">Definición de misión, visión y valores</li>
+                <li class="editable-content">Formulación de estrategias</li>
+                <li class="editable-content">Selección de estrategias</li>
+                <li class="editable-content">Planes y programas estratégicos</li>
+            </ul>
+        </div>
+
+        <div class="movable box" style="left: 780px; top: 330px; width: 150px; height: 150px; border: 1.5px solid #22c55e; background-color: #f0fdf4;">
+            <div class="editable-content box-title" style="color: #16a34a; line-height: 1.2; margin-bottom: 12px;">Objetivos<br>corto plazo</div>
+            <ul class="custom-list">
+                <li class="editable-content">Metas anuales</li>
+                <li class="editable-content">Indicadores</li>
+                <li class="editable-content">Programas</li>
+                <li class="editable-content">Presupuestos</li>
+            </ul>
+        </div>
+
+        <div class="movable box" style="left: 980px; top: 160px; width: 240px; height: 550px; border: 2px solid #22c55e; background-color: #f0fdf4; display: flex; flex-direction: column; gap: 28px; padding: 30px 20px;">
+            <div style="display: flex; align-items: flex-start; gap: 12px;">
+                <svg class="w-8 h-8 text-green-700 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 002-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"></path></svg>
+                <div style="width: 100%;">
+                    <div class="editable-content" style="font-weight: 700; color: #16a34a; font-size: 14px;">Estructura</div>
+                    <div class="editable-content" style="font-size: 12px; color: #475569; margin-top: 2px; line-height: 1.2;">Organigrama y roles definidos</div>
+                </div>
+            </div>
+
+            <div style="display: flex; align-items: flex-start; gap: 12px;">
+                <svg class="w-8 h-8 text-green-700 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+                <div style="width: 100%;">
+                    <div class="editable-content" style="font-weight: 700; color: #16a34a; font-size: 14px;">Políticas</div>
+                    <div class="editable-content" style="font-size: 12px; color: #475569; margin-top: 2px; line-height: 1.2;">Normas y procedimientos</div>
+                </div>
+            </div>
+
+            <div style="display: flex; align-items: flex-start; gap: 12px;">
+                <svg class="w-8 h-8 text-green-700 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"></path></svg>
+                <div style="width: 100%;">
+                    <div class="editable-content" style="font-weight: 700; color: #16a34a; font-size: 14px;">Motivación</div>
+                    <div class="editable-content" style="font-size: 12px; color: #475569; margin-top: 2px; line-height: 1.2;">Compromiso y desarrollo del personal</div>
+                </div>
+            </div>
+
+            <div style="display: flex; align-items: flex-start; gap: 12px;">
+                <svg class="w-8 h-8 text-green-700 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
+                <div style="width: 100%;">
+                    <div class="editable-content" style="font-weight: 700; color: #16a34a; font-size: 14px;">Recursos</div>
+                    <div class="editable-content" style="font-size: 12px; color: #475569; margin-top: 2px; line-height: 1.2;">Financieros, humanos, materiales y tecnológicos</div>
+                </div>
+            </div>
+
+            <div style="display: flex; align-items: flex-start; gap: 12px;">
+                <svg class="w-8 h-8 text-green-700 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9"></path></svg>
+                <div style="width: 100%;">
+                    <div class="editable-content" style="font-weight: 700; color: #16a34a; font-size: 14px;">Responsabilidad<br>Social (RS)</div>
+                    <div class="editable-content" style="font-size: 12px; color: #475569; margin-top: 2px; line-height: 1.2;">Ética, comunidad y sostenibilidad</div>
+                </div>
+            </div>
+
+            <div style="display: flex; align-items: flex-start; gap: 12px;">
+                <svg class="w-8 h-8 text-green-700 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M3.055 11H5a2 2 0 012 2v1a2 2 0 002 2 2 2 0 012 2v2.945M8 3.935V5.5A2.5 2.5 0 0010.5 8h.5a2 2 0 012 2 2 2 0 104 0 2 2 0 012-2h1.064M15 20.488V18a2 2 0 012-2h3.064M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                <div style="width: 100%;">
+                    <div class="editable-content" style="font-weight: 700; color: #16a34a; font-size: 14px;">Ambiente</div>
+                    <div class="editable-content" style="font-size: 12px; color: #475569; margin-top: 2px; line-height: 1.2;">Cultura organizacional y clima laboral</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="movable box" style="left: 1270px; top: 280px; width: 160px; height: 280px; border: 1.5px solid #2563eb; background-color: #eff6ff;">
+            <div class="editable-content box-title" style="color: #1e3a8a; font-size: 15px; margin-top: 10px; margin-bottom: 20px;">Situación<br>futura<br>esperada</div>
+            <ul class="custom-list" style="padding-left: 5px;">
+                <li class="editable-content">Cumplimiento de objetivos</li>
+                <li class="editable-content">Resultados financieros</li>
+                <li class="editable-content">Satisfacción del cliente</li>
+                <li class="editable-content">Crecimiento y posicionamiento</li>
+                <li class="editable-content">Mejora continua</li>
+            </ul>
+        </div>
+
+    </div>
+</div>
+
+<script>
+    let currentMode = 'text'; // 'text', 'move', 'draw'
+    let selectedElement = null;
+    let isDragging = false;
+    let dragStartX, dragStartY;
+    let elStartX, elStartY;
+    
+    // Variables para dibujar flechas
+    let isDrawing = false;
+    let currentLine = null;
+
+    const canvas = document.getElementById('canvas');
+    const svgCanvas = document.getElementById('svg-canvas');
+    const dynamicLinesGroup = document.getElementById('dynamic-lines');
+
+    // Inicializar estado
+    setMode('text');
+
+    function setMode(mode) {
+        currentMode = mode;
+        
+        // Actualizar botones UI
+        document.getElementById('btn-text').classList.toggle('active', mode === 'text');
+        document.getElementById('btn-move').classList.toggle('active', mode === 'move');
+        document.getElementById('btn-draw').classList.toggle('active', mode === 'draw');
+
+        // Actualizar clases en el canvas
+        canvas.className = `canvas mode-${mode}`;
+
+        const editables = document.querySelectorAll('.editable-content');
+        
+        if (mode === 'text') {
+            editables.forEach(el => el.setAttribute('contenteditable', 'true'));
+            svgCanvas.style.pointerEvents = 'none';
+            clearSelection();
+        } else {
+            // En modo mover/dibujar deshabilitar edición para poder arrastrar
+            editables.forEach(el => el.setAttribute('contenteditable', 'false'));
+            svgCanvas.style.pointerEvents = 'none'; // Mantenemos el fondo del SVG transparente a los clicks
+            document.querySelectorAll('.line-element').forEach(line => {
+                line.style.pointerEvents = mode === 'move' ? 'stroke' : 'none';
+            });
+        }
+    }
+
+    function selectElement(el) {
+        clearSelection();
+        selectedElement = el;
+        if (el.tagName === 'path' || el.tagName === 'line') {
+            el.classList.add('line-selected');
+        } else {
+            el.classList.add('selected-element');
+        }
+    }
+
+    function clearSelection() {
+        if (selectedElement) {
+            if (selectedElement.tagName === 'path' || selectedElement.tagName === 'line') {
+                selectedElement.classList.remove('line-selected');
+            } else {
+                selectedElement.classList.remove('selected-element');
+            }
+            selectedElement = null;
+        }
+    }
+
+    // Manejar eventos de mouse en el canvas
+    canvas.addEventListener('mousedown', (e) => {
+        if (currentMode === 'text') return;
+
+        // Modo Mover
+        if (currentMode === 'move') {
+            // Click en una línea SVG
+            if (e.target.classList.contains('line-element')) {
+                selectElement(e.target);
+                return;
+            }
+
+            const target = e.target.closest('.movable');
+            if (target) {
+                // Verificar si se está haciendo clic en la esquina de redimensionamiento (resize)
+                const rect = target.getBoundingClientRect();
+                const isResizing = (e.clientX > rect.right - 20) && (e.clientY > rect.bottom - 20);
+                
+                if (!isResizing) {
+                    isDragging = true;
+                    selectElement(target);
+                    
+                    // Guardar offsets iniciales
+                    const canvasRect = canvas.getBoundingClientRect();
+                    dragStartX = e.clientX;
+                    dragStartY = e.clientY;
+                    elStartX = target.offsetLeft;
+                    elStartY = target.offsetTop;
+                    
+                    // Prevenir comportamiento por defecto para un drag suave
+                    if(e.target.tagName !== 'INPUT') e.preventDefault();
+                } else {
+                    // Está redimensionando, solo seleccionarlo
+                    selectElement(target);
+                }
+            } else {
+                clearSelection();
+            }
+        }
+
+        // Modo Dibujar Flecha
+        if (currentMode === 'draw') {
+            const pos = getMousePos(e);
+            isDrawing = true;
+            
+            // Crear nueva línea SVG
+            currentLine = document.createElementNS("http://www.w3.org/2000/svg", "line");
+            currentLine.setAttribute("x1", pos.x);
+            currentLine.setAttribute("y1", pos.y);
+            currentLine.setAttribute("x2", pos.x);
+            currentLine.setAttribute("y2", pos.y);
+            currentLine.setAttribute("stroke", "#334155"); // Color oscuro por defecto
+            currentLine.setAttribute("stroke-width", "2");
+            currentLine.setAttribute("marker-end", "url(#arrow-black)");
+            currentLine.classList.add("line-element");
+            
+            dynamicLinesGroup.appendChild(currentLine);
+            clearSelection();
+        }
+    });
+
+    canvas.addEventListener('mousemove', (e) => {
+        if (currentMode === 'move' && isDragging && selectedElement) {
+            // Calcular nueva posición
+            const dx = e.clientX - dragStartX;
+            const dy = e.clientY - dragStartY;
+            
+            selectedElement.style.left = `${elStartX + dx}px`;
+            selectedElement.style.top = `${elStartY + dy}px`;
+        }
+
+        if (currentMode === 'draw' && isDrawing && currentLine) {
+            const pos = getMousePos(e);
+            currentLine.setAttribute("x2", pos.x);
+            currentLine.setAttribute("y2", pos.y);
+        }
+    });
+
+    window.addEventListener('mouseup', () => {
+        isDragging = false;
+        if (isDrawing) {
+            isDrawing = false;
+            if (currentLine) {
+                // Si la línea es muy corta (click simple), borrarla
+                const x1 = parseFloat(currentLine.getAttribute('x1'));
+                const y1 = parseFloat(currentLine.getAttribute('y1'));
+                const x2 = parseFloat(currentLine.getAttribute('x2'));
+                const y2 = parseFloat(currentLine.getAttribute('y2'));
+                const dist = Math.sqrt(Math.pow(x2-x1, 2) + Math.pow(y2-y1, 2));
+                
+                if (dist < 10) {
+                    currentLine.remove();
+                } else {
+                    // Activar el modo mover después de dibujar para poder seleccionarla
+                    setMode('move');
+                }
+                currentLine = null;
+            }
+        }
+    });
+
+    // Utilidad para obtener coordenadas relativas al lienzo
+    function getMousePos(e) {
+        const rect = canvas.getBoundingClientRect();
+        return {
+            x: (e.clientX - rect.left),
+            y: (e.clientY - rect.top)
+        };
+    }
+
+    // Borrar elemento seleccionado con Supr/Backspace
+    document.addEventListener('keydown', (e) => {
+        if ((e.key === 'Delete' || e.key === 'Backspace') && currentMode === 'move' && selectedElement) {
+            // Evitar borrar si estamos escribiendo (aunque en modo move contenteditable es false)
+            if (document.activeElement.tagName !== 'INPUT' && document.activeElement.getAttribute('contenteditable') !== 'true') {
+                selectedElement.remove();
+                selectedElement = null;
+            }
+        }
+    });
+
+    function deleteSelected() {
+        if (selectedElement) {
+            selectedElement.remove();
+            selectedElement = null;
+        } else {
+            alert("Selecciona un elemento (caja o línea) primero en Modo Mover, luego presiona Borrar.");
+        }
+    }
+
+    // Agregar nueva caja
+    function addBox() {
+        const wrapper = document.getElementById('canvas-wrapper');
+        // Calcular posición en el centro visible
+        const rect = canvas.getBoundingClientRect();
+        const centerX = Math.abs(rect.left) + (wrapper.clientWidth / 2) - 100;
+        const centerY = Math.abs(rect.top) + (wrapper.clientHeight / 2) - 50;
+
+        const newBox = document.createElement('div');
+        newBox.className = 'movable box';
+        newBox.style.left = `${Math.max(50, centerX)}px`;
+        newBox.style.top = `${Math.max(50, centerY)}px`;
+        newBox.style.width = '200px';
+        newBox.style.border = '1.5px solid #64748b'; // Borde gris neutro
+
+        newBox.innerHTML = `
+            <div class="editable-content box-title" style="color: #334155;">Nueva Caja</div>
+            <ul class="custom-list">
+                <li class="editable-content">Nuevo elemento</li>
+            </ul>
+        `;
+
+        canvas.appendChild(newBox);
+        
+        // Si estamos en modo texto, hacer editable la nueva caja inmediatamente
+        if (currentMode === 'text') {
+            newBox.querySelectorAll('.editable-content').forEach(el => el.setAttribute('contenteditable', 'true'));
+        }
+        
+        setMode('move');
+        selectElement(newBox);
+    }
+
+    function addText() {
+        const wrapper = document.getElementById('canvas-wrapper');
+        const rect = canvas.getBoundingClientRect();
+        const centerX = Math.abs(rect.left) + (wrapper.clientWidth / 2) - 50;
+        const centerY = Math.abs(rect.top) + (wrapper.clientHeight / 2) - 20;
+
+        const newText = document.createElement('div');
+        newText.className = 'movable';
+        newText.style.left = `${Math.max(50, centerX)}px`;
+        newText.style.top = `${Math.max(50, centerY)}px`;
+        newText.style.padding = '4px';
+        
+        newText.innerHTML = `
+            <div class="editable-content" style="font-size: 14px; font-weight: 600; color: #334155;">Nuevo Texto</div>
+        `;
+
+        canvas.appendChild(newText);
+        
+        if (currentMode === 'text') {
+            newText.querySelectorAll('.editable-content').forEach(el => el.setAttribute('contenteditable', 'true'));
+        }
+        
+        setMode('move');
+        selectElement(newText);
+    }
+</script>
+
+</body>
+</html>
